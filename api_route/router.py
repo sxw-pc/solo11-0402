@@ -1,10 +1,13 @@
 """Cross-cluster API operation routing backed by discovery evidence."""
 import hashlib,json,sqlite3
 from .discovery import DiscoveryBook,DiscoveryError
+from .write_leases import LeaseError,WriteLeaseBook,body_digest
 
 class RouteBook:
     def __init__(self,db:sqlite3.Connection):
-        self.db=db;self.discovery=DiscoveryBook(db)
+        self.db=db
+        self.leases=WriteLeaseBook(db)
+        self.discovery=DiscoveryBook(db,leases=self.leases)
         db.executescript('''
         CREATE TABLE IF NOT EXISTS route_requests (
           client TEXT NOT NULL, request_id TEXT NOT NULL, resource TEXT NOT NULL,
@@ -106,3 +109,100 @@ class RouteBook:
         candidates=[dict(x) for x in self.db.execute('SELECT * FROM route_candidates WHERE client=? AND request_id=? ORDER BY cluster',(client,request_id))]
         receipts=[dict(x) for x in self.db.execute('SELECT * FROM route_receipts WHERE token=? ORDER BY id',(decision['token'],))]
         return {'decision':dict(decision),'candidates':candidates,'receipts':receipts}
+
+    # --------------------------------------------------------- leased writes
+    # Contract/promise/clock entry points: public commitment records. A
+    # rejected promise raises before any row is written, so old promises and
+    # every derived window stay intact.
+    def register_contract(self,resource,quorums):
+        try:self.leases.register_contract(resource,quorums)
+        except LeaseError as exc:raise DiscoveryError(str(exc)) from exc
+
+    def register_writer(self,writer,cluster):
+        try:self.leases.register_writer(writer,cluster)
+        except LeaseError as exc:raise DiscoveryError(str(exc)) from exc
+
+    def promise(self,issuer,resource,writer,start_t,end_t):
+        try:return self.leases.promise(issuer,resource,writer,start_t,end_t)
+        except LeaseError as exc:raise DiscoveryError(str(exc)) from exc
+
+    def promises(self,resource=None,writer=None):
+        return self.leases.promises(resource,writer)
+
+    def clock(self):
+        return self.leases.clock()
+
+    def advance_clock(self,steps=1):
+        try:return self.leases.advance(steps)
+        except LeaseError as exc:raise DiscoveryError(str(exc)) from exc
+
+    def authorization_windows(self,resources,writer=None,earliest=0,deadline=10):
+        """Query-only view of every maximal legal window; never executes."""
+        try:return self.leases.available_windows(resources,writer=writer,
+                                                  earliest=earliest,deadline=deadline)
+        except LeaseError as exc:raise DiscoveryError(str(exc)) from exc
+
+    def resource_intervals(self,resource,writer=None):
+        return self.leases.resource_intervals(resource,writer)
+
+    def negotiate_write(self,client,request_id,session_id,resources,operation,
+                        acceptable_versions,body,earliest,deadline):
+        return self.discovery.negotiate_write(client,request_id,session_id,resources,
+                                              operation,acceptable_versions,body,
+                                              earliest,deadline)
+
+    def apply_write(self,client,request_id,write_id,body,apply_time,
+                    business_allowed,capability_supported=True):
+        """Re-check the negotiated binding against the real clock and promises.
+
+        Two booleans never mean a write happened: when every live check passes,
+        one whole-group event row is appended to the target writer's cluster;
+        otherwise nothing is appended.
+        """
+        negotiation=self.discovery.write_negotiation(client,request_id)
+        resources=negotiation['resources']
+        digest=body_digest(body)
+        if digest!=negotiation['body_digest']:
+            raise DiscoveryError('apply body digest does not match the negotiated binding')
+        if not (negotiation['earliest']<=apply_time<negotiation['deadline']):
+            raise DiscoveryError('apply time lies outside the negotiated request window')
+        # The frozen discovery revision must still be the current one: stale
+        # discovery cannot execute even while a lease certificate is valid.
+        current=self.db.execute(
+            'SELECT MAX(revision) FROM discovery_responses WHERE cluster=?',
+            (negotiation['cluster'],)).fetchone()[0]
+        if current!=negotiation['revision']:
+            raise DiscoveryError('discovery revision moved; renegotiate before applying')
+        try:
+            receipt=self.leases.apply_write(
+                write_id,
+                self._writer_for_window(negotiation,apply_time),
+                resources,digest,apply_time,negotiation['token'],
+                business_allowed,capability_supported)
+        except LeaseError as exc:
+            raise DiscoveryError(str(exc)) from exc
+        return receipt
+
+    def _writer_for_window(self,negotiation,apply_time):
+        # Resolve authority from the live promise records at apply time rather
+        # than from any cached window or 'current max epoch' label.
+        candidates=self.leases.available_windows(
+            negotiation['resources'],
+            earliest=negotiation['earliest'],deadline=negotiation['deadline'])
+        for window in candidates:
+            if window['start']<=apply_time<window['end']:
+                return window['writer']
+        raise DiscoveryError(
+            f'no primary writer holds a complete quorum for every resource at t={apply_time}')
+
+    def write_audit(self,client=None,request_id=None):
+        negotiation=None
+        if client is not None and request_id is not None:
+            negotiation=self.discovery.write_negotiation(client,request_id)
+        return {'negotiation':negotiation,'events':self.leases.events()}
+
+    def event(self,write_id):
+        return self.leases.event(write_id)
+
+    def events(self):
+        return self.leases.events()

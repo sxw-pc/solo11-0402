@@ -16,6 +16,33 @@ def apply(book,event):
         prior=book.audit(p['client'],p['request_id'])['decision']
         return book.prove(p['receipt_id'],prior['token'],p['server_revision'],p['business_allowed'],p['server_supported'])
     if kind=='audit':return book.audit(p['client'],p['request_id'])
+    if kind=='contract':
+        book.register_contract(p['resource'],p['quorums'])
+        return {'status':'registered','resource':p['resource'],'quorums':p['quorums']}
+    if kind=='writer':
+        book.register_writer(p['writer'],p['cluster'])
+        return {'status':'registered','writer':p['writer'],'cluster':p['cluster']}
+    if kind=='promise':
+        return book.promise(p['issuer'],p['resource'],p['writer'],p['start_t'],p['end_t'])
+    if kind=='promises':
+        return book.promises(p.get('resource'),p.get('writer'))
+    if kind=='clock':
+        return {'now':book.advance_clock(p.get('steps',1)) if p.get('advance') else book.clock()}
+    if kind=='windows':
+        return book.authorization_windows(p['resources'],p.get('writer'),
+                                          p.get('earliest',0),p.get('deadline',10))
+    if kind=='negotiate-write':
+        return book.negotiate_write(p['client'],p['request_id'],p['session_id'],p['resources'],
+                                    p['operation'],p['acceptable_versions'],p['body'],
+                                    p['earliest'],p['deadline'])
+    if kind=='apply-write':
+        return book.apply_write(p['client'],p['request_id'],p['write_id'],p['body'],
+                                p['apply_time'],p['business_allowed'],
+                                p.get('capability_supported',True))
+    if kind=='write-audit':
+        return book.write_audit(p.get('client'),p.get('request_id'))
+    if kind=='event':
+        return book.event(p['write_id'])
     raise ValueError('unsupported event kind: '+kind)
 
 def run(path,scenario):
@@ -29,7 +56,8 @@ def run(path,scenario):
     finally:db.close()
 
 def main(argv=None):
-    p=argparse.ArgumentParser();p.add_argument('command',choices=['sample','route','prove','demo'])
+    p=argparse.ArgumentParser()
+    p.add_argument('command',choices=['sample','route','prove','lease','demo'])
     p.add_argument('--db',default='api-route.sqlite');p.add_argument('--fixture',required=True)
     args=p.parse_args(argv)
     with open(args.fixture,encoding='utf8') as f:scenario=json.load(f)
