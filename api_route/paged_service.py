@@ -51,6 +51,10 @@ class PagedService:
         with self.db:
             self.db.execute('INSERT OR REPLACE INTO page_floors VALUES(?,?)', (cluster, rv))
 
+    def floor_of(self, cluster):
+        row = self.db.execute('SELECT floor FROM page_floors WHERE cluster=?', (cluster,)).fetchone()
+        return row['floor'] if row else None
+
     def manifest(self, cluster, resource, namespace, limit):
         if limit < 1:
             raise DiscoveryError('positive page size required')

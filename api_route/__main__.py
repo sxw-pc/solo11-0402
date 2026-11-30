@@ -7,9 +7,27 @@ def apply(book,event):
     if kind=='sample':
         book.sample(p['cluster'],p['revision'],p['collected_at'],p['resources'],p['complete'])
         return {'status':'sampled','cluster':p['cluster'],'revision':p['revision']}
+    if kind=='sample-list':
+        book.sample_list(p['cluster'],p['revision'],p['resource'],p['namespace'],
+                         p['version'],p['page_size'],p['objects'])
+        return {'status':'sampled-list','cluster':p['cluster'],'revision':p['revision']}
+    if kind=='declare-migration':
+        book.declare_migration(p['migration_id'],p['uid'],p['from_cluster'],
+                               p['delete_rv'],p['to_cluster'],p['add_rv'])
+        return {'status':'migration-declared','migration_id':p['migration_id']}
     if kind=='route':
         return book.route(p['client'],p['request_id'],p['resource'],p['operation'],
                           p['acceptable_versions'],p['clusters'])
+    if kind=='list-route':
+        return book.list_route(p['client'],p['request_id'],p['resource'],p['namespace'],
+                               p['version'],p['clusters'],p['budget'],p['page_size'])
+    if kind=='list-start':
+        return book.start_list_attempt(p['client'],p['request_id'],p['attempt_id'],p.get('cut'))
+    if kind=='list-fetch':
+        return book.list_fetch(p['client'],p['request_id'],p['attempt_id'],
+                               p['page_receipt_id'],p['cluster'],p.get('cursor'))
+    if kind=='list-audit':
+        return book.list_audit(p['client'],p['request_id'])
     if kind=='prove':
         return book.prove(p['receipt_id'],p['token'],p['server_revision'],p['business_allowed'],p['server_supported'])
     if kind=='prove-latest':
