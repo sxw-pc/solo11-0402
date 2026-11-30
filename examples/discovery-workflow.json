@@ -1,0 +1,8 @@
+{
+  "samples": [
+    {"cluster":"cluster-a","revision":1,"collected_at":10,"resources":{"pods":{"v1":["get","list"]}},"complete":true}
+  ],
+  "session":{"session_id":"session-a","cluster":"cluster-a","client":"client-a","revision":1},
+  "request":{"request_id":"read-a","resource":"pods","operation":"get","acceptable_versions":["v1"]},
+  "receipt":{"receipt_id":"receipt-a","server_revision":1,"business_allowed":true,"server_supported":true}
+}
